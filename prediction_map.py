@@ -171,8 +171,7 @@ def save_region_map(dataset, zone, layout, output_dir, max_preview_size=4096, pa
     mosaic.flush()
     rgb_image.save(os.path.join(output_dir, "rgb.png"))
     rgb_image.close()
-    cmap = plt.get_cmap("Spectral_r").copy()
-    cmap.set_bad("white")
+    cmap = plt.get_cmap("YlGn").with_extremes(bad="white")
     fig, ax = plt.subplots(figsize=(12, 10))
     try:
         image = ax.imshow(np.ma.masked_invalid(preview),

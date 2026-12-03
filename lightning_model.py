@@ -22,6 +22,7 @@ from torchmetrics import MetricCollection, classification, regression
 from safetensors.torch import load_file
 from prediction_map import resolve_prediction_layouts, merge_region_predictions
 from carbon_stock import save_patch_carbon
+from evaluate_rh98 import write_test_report
 from halo import prediction_core, crop_core
 
 
@@ -277,24 +278,39 @@ class DepthAnythingV2Module(LightningModule):
             pred = self.model(img)
 
 
-        pred = self._prediction_core(pred, batch).clamp(0, 1)
+        raw_prediction = self._prediction_core(pred, batch)
+        pred = raw_prediction.clamp(0, 1)
+        mangrove_mask = None
         if "mangrove_mask" in batch:
             mangrove_mask = batch["mangrove_mask"].to(device=pred.device, dtype=torch.bool)
             if pred.ndim == 4:
                 mangrove_mask = mangrove_mask.unsqueeze(1)
             pred = pred.masked_fill(~mangrove_mask, 0)
 
-        valid_mask = ~torch.isnan(depth)
-        num_valid = valid_mask.sum().item()
-        # self.print(f"Valid pixels: {num_valid}")
+        report_dir = getattr(self, "test_report_dir", None)
+        if report_dir is not None:
+            reference = batch["mask"]
+            report_valid = torch.isfinite(reference) & torch.isfinite(raw_prediction)
+            if mangrove_mask is not None:
+                report_valid &= mangrove_mask
+            scale = self.trainer.datamodule.max_height
 
-        # Keep per-patch sufficient statistics so DDP sampler padding can be
-        # removed before reporting exact per-zone, per-valid-pixel metrics.
+        # Key by patch so the distributed sampler's padding can be removed.
         for i, zone in enumerate(batch["zone"]):
             valid = torch.isfinite(depth[i])
             error = (pred[i][valid] - depth[i][valid]).double()
+            paired_pixels = None
+            if report_dir is not None:
+                keep = report_valid[i]
+                values = torch.stack((raw_prediction[i][keep], reference[i][keep] * scale), dim=1)
+                paired_pixels = (
+                    tuple(reference.shape[-2:]),
+                    torch.where(keep.flatten())[0].cpu().numpy(),
+                    values.detach().float().cpu().numpy(),
+                )
             self.test_records[(zone, batch["sample_id"][i])] = (
-                error.numel(), error.abs().sum().item(), error.square().sum().item()
+                error.numel(), error.abs().sum().item(), error.square().sum().item(),
+                paired_pixels,
             )
 
     def on_test_epoch_start(self):
@@ -307,7 +323,7 @@ class DepthAnythingV2Module(LightningModule):
             torch.distributed.all_gather_object(gathered, records)
             records = {key: value for part in gathered for key, value in part.items()}
         totals = {}
-        for (zone, _), (count, absolute, squared) in records.items():
+        for (zone, _), (count, absolute, squared, _) in records.items():
             total = totals.setdefault(zone, [0, 0.0, 0.0, 0])
             total[0] += count
             total[1] += absolute
@@ -334,6 +350,15 @@ class DepthAnythingV2Module(LightningModule):
             with open(f"evaluation_results/{label}.json", "w") as handle:
                 json.dump(results, handle, indent=2)
             print(json.dumps(results, indent=2))
+            report_dir = getattr(self, "test_report_dir", None)
+            if report_dir is not None:
+                datamodule = self.trainer.datamodule
+                dataset = datamodule.test_dataset
+                layouts = resolve_prediction_layouts(dataset, datamodule.prediction_layouts)
+                output = report_dir / label
+                print(f"Writing RH98 test report to {output.resolve()}", flush=True)
+                write_test_report(output, dataset, layouts,
+                                  {key: values[3] for key, values in records.items()})
         self.test_records.clear()
 
     def on_predict_start(self):

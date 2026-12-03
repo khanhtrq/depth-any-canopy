@@ -100,8 +100,7 @@ def save_overlap_map(dataset, zone, layout, output_dir, max_preview_size=4096, p
         rgb = np.clip((rgb-low)/max(high-low, 1e-8), 0, 1)
     rgb[~visible] = 1
     Image.fromarray((rgb*255).astype('uint8')).save(output/'rgb.png')
-    cmap = plt.get_cmap('Spectral_r').copy()
-    cmap.set_bad('white')
+    cmap = plt.get_cmap('YlGn').with_extremes(bad='white')
     fig, ax = plt.subplots(figsize=(12, 10))
     try:
         image = ax.imshow(np.ma.masked_invalid(preview), cmap=cmap, vmin=0, vmax=1)

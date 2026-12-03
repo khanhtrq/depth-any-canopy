@@ -104,14 +104,19 @@ Outputs (relative to the run's working directory):
 - `evaluation_results/best.json` and `last.json`: per-zone and overall MAE (m),
   MSE (m?), RMSE (m), valid pixel counts, and patch counts. Metrics weight each
   valid GEDI pixel equally and remove duplicate patches from DDP sampler padding.
+- `evaluation_results/testset/{best,last}/`: RH98 reports for the test dataloader,
+  with overall and per-zone metrics, errors by 5 m reference height band, linear
+  and log density heatmaps, boxplots, and residual histograms. The reports
+  compare finite predictions inside the mangrove mask with GEDI measurements
+  before the model's target clamp.
 - `inference_predictions/<zone>/image/<patch_id>.png`: comparison figures.
 - `inference_predictions/<zone>/np_array/<patch_id>.npy`: predictions normalized
   by `dataset.max_height`; multiply by that value to convert to meters.
 - `inference_predictions/<zone>/map.npy`: merged 2D prediction map, using the
   same normalized units as the patches. Missing grid cells are NaN; pixels
   outside the Sentinel mangrove mask retain the patch value of zero.
-- `inference_predictions/<zone>/map.png`: merged heatmap with the patches'
-  `Spectral_r` color scale and white pixels outside the mangrove mask.
+- `inference_predictions/<zone>/map.png`: merged canopy height heatmap with the
+  `YlGn` color scale and white pixels outside the mangrove mask.
 - `inference_predictions/<zone>/rgb.png`: separate RGB mosaic visualization
   using Sentinel bands 2, 1, 0 and one shared min/max range across all valid
   RGB pixels in the region. Pixels outside the mangrove mask are white.

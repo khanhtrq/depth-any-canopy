@@ -1,6 +1,7 @@
 import time
 import os
 import sys
+from pathlib import Path
 
 import comet_ml
 import hydra
@@ -112,6 +113,7 @@ def main(args: DictConfig):
         trainer, checkpoint_callback, checkpoint_path
     )
 
+    model.test_report_dir = Path("evaluation_results") / "testset"
     print("Testing best model", flush=True)
     model.evaluation_label = "best"
     trainer.test(model, datamodule=data_module, ckpt_path=best_path)
