@@ -72,13 +72,21 @@ If you find this project useful, please consider citing:
 
 ## Training one model across zones
 
-Set `dataset.regions` to a list and supply a folder mapping when each zone has
-its own Kaggle input directory. Each folder value is the directory containing
-that zone's subdirectory (e.g. `GEDI_zone4/zone4/*.npy`). GEDI and Sentinel
-patch filenames must match within each zone.
+By default, `python main.py` trains, validates, and tests on zones 1, 2, and 4.
+It also predicts for those zones and for Dong Rui, Hai Ha–Mong Cai, Can Gio,
+Ca Mau, and Red River Reserve. The study-area exports
+are used only for prediction and comparison. The two input configurations are
+`dataset` for the three zones and `study_areas` for the additional areas. Override
+`gedi_folder` and `sentinel_folder` under the appropriate configuration when the
+files live elsewhere. Each folder value points to the parent of the region
+subdirectory, and GEDI and Sentinel patch filenames must match.
+
+To run a different training experiment, remove the study-area configuration and
+select the training dataset explicitly as shown below.
 
 ```bash
-python main.py model.encoder=vits model.pretrained_from=depth-anycanopy model.pretrained=true \
+python main.py '~dataset@study_areas' dataset=earthview \
+  model.encoder=vits model.pretrained_from=depth-anycanopy model.pretrained=true \
   trainer.max_epochs=100 model.lr=5e-6 dataset.all_train_data=false \
   'dataset.regions=[zone3,zone4]' dataset.ratio_train=0.8 \
   'dataset.gedi_folder={zone3:/kaggle/input/datasets/khanhtq2101/gedi-canopy-height-hoanglien/zone3/zone3/GEDI_zone3,zone4:/kaggle/input/datasets/khanhtq2101/gedi-canopy-height-hoanglien/zone4/zone4/GEDI_zone4}' \
@@ -99,27 +107,25 @@ Validation and testing share the held-out partition, as in the original workflow
 a separate untouched test set is not created. Keep `all_train_data=false` for
 disjoint training and evaluation samples.
 
-Outputs (relative to the run's working directory):
+Output paths are relative to the run's working directory.
 
 - `evaluation_results/best.json` and `last.json`: per-zone and overall MAE (m),
   MSE (m?), RMSE (m), valid pixel counts, and patch counts. Metrics weight each
   valid GEDI pixel equally and remove duplicate patches from DDP sampler padding.
-- `evaluation_results/testset/{best,last}/`: RH98 reports for the test dataloader,
-  with overall and per-zone metrics, errors by 5 m reference height band, linear
-  and log density heatmaps, boxplots, and residual histograms. The reports
-  compare finite predictions inside the mangrove mask with GEDI measurements
-  before the model's target clamp.
-- `inference_predictions/<zone>/image/<patch_id>.png`: comparison figures.
-- `inference_predictions/<zone>/np_array/<patch_id>.npy`: predictions normalized
-  by `dataset.max_height`; multiply by that value to convert to meters.
-- `inference_predictions/<zone>/map.npy`: merged 2D prediction map, using the
-  same normalized units as the patches. Missing grid cells are NaN; pixels
-  outside the Sentinel mangrove mask retain the patch value of zero.
-- `inference_predictions/<zone>/map.png`: merged canopy height heatmap with the
-  `YlGn` color scale and white pixels outside the mangrove mask.
-- `inference_predictions/<zone>/rgb.png`: separate RGB mosaic visualization
-  using Sentinel bands 2, 1, 0 and one shared min/max range across all valid
-  RGB pixels in the region. Pixels outside the mangrove mask are white.
+- `evaluation_results/testset/<run_id>/{best,last}/` has one RH98 row each for
+  zones 1, 2, and 4 and an Overall row for their pooled test pixels. It includes
+  metrics, 5 m height-band errors, linear and log density heatmaps, boxplots,
+  and residual histograms.
+- `evaluation_results/study_area_comparison/<run_id>/{best,last}/` has the
+  same tables and plots for the five study areas. It compares the merged
+  canopy map against GEDI at every pixel with both values, without a data
+  split. Overall pools those five study areas.
+- `inference_predictions/<run_id>/{best,last}/<region>/` contains patch
+  figures and arrays, `rgb.png`, the normalized canopy mosaic `map.npy`,
+  the `YlGn` canopy heatmap `map.png`, and GeoTIFFs for canopy height, AGB,
+  and carbon stock. Missing and masked pixels in the mosaic are NaN. Multiply
+  normalized heights by `dataset.max_height` to convert them to metres.
+  The checkpoint folder also contains `region_statistics.csv` for all regions.
 
 RGB and heatmap visualizations use previews with a maximum side length of 4096
 pixels to keep rendering large regions within RAM limits. `map.npy` retains
@@ -183,7 +189,6 @@ Worker exceptions are recorded by TorchElastic with full Hydra tracebacks.
 Single-GPU runs and directly launched `torchrun` jobs merge on rank zero after
 the patches are saved. The output directory must be shared across ranks.
 
-Prediction uses the last checkpoint and includes all patches in each selected
-zone, including training patches and patches without GEDI labels, matching the
-previous prediction behavior. Evaluation uses only held-out labeled patches.
-Existing output files with the same paths are overwritten on subsequent runs.
+Prediction uses both the best and last checkpoints and includes all patches in
+each configured region, including patches without GEDI labels. Test evaluation
+uses only held-out labeled patches. Detailed outputs are grouped by run ID.

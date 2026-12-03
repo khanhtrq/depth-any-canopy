@@ -62,18 +62,20 @@ def resolve_prediction_layouts(dataset, configured):
     return layouts
 
 
-def merge_region_predictions(dataset, configured):
+def merge_region_predictions(dataset, configured, output_root="inference_predictions", *,
+                             write_summary=True):
     from carbon_stock import save_region_carbon, write_region_statistics
 
     statistics = []
     for zone, layout in resolve_prediction_layouts(dataset, configured).items():
-        output_dir = os.path.abspath(os.path.join("inference_predictions", zone))
+        output_dir = Path(output_root).resolve() / zone
         print(f"Merging prediction map for {zone}", flush=True)
         save_region_map(dataset, zone, layout, output_dir, mask_mosaic=True)
         statistics.extend(save_region_carbon(dataset, zone, layout, output_dir))
         print(f"Saved {zone}: canopy height, AGB and carbon maps in {output_dir}", flush=True)
-    if statistics:
-        write_region_statistics(Path("inference_predictions") / "region_statistics.csv", statistics)
+    if statistics and write_summary:
+        write_region_statistics(Path(output_root) / "region_statistics.csv", statistics)
+    return statistics
 
 
 def patch_position(sample_id, layout):

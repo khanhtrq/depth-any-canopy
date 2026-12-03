@@ -1,6 +1,7 @@
 defaults:
   - _self_
-  - dataset: earthview
+  - dataset: zones_1_2_4_2019_cloud20_halo32
+  - dataset@study_areas: study_areas_2019_cloud20_halo32
   - model: depthany_small
   - trainer: default
 

@@ -46,7 +46,7 @@ class DistributedRuntimeTests(unittest.TestCase):
     def test_one_launch_preserves_overrides_and_defers_merge(self, run):
         overrides = ["trainer.devices=2", "+trainer.strategy=ddp_find_unused_parameters_true",
                      "dataset.gedi_folder={zone1:/path with spaces/GEDI}"]
-        self.assertTrue(launch_workers({"devices": 2}, 2, "main.py", overrides))
+        self.assertTrue(launch_workers({"devices": 2}, 2, "main.py", overrides, run_id="canopy-run"))
         run.assert_called_once()
         command = run.call_args.args[0]
         self.assertEqual(command[:4], [sys.executable, "-u", "-m", "torch.distributed.run"])
@@ -56,7 +56,7 @@ class DistributedRuntimeTests(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["CANOPY_DEFER_MAP_MERGE"], "1")
         self.assertEqual(env["HYDRA_FULL_ERROR"], "1")
-        self.assertEqual(len(env["CANOPY_RUN_ID"]), 32)
+        self.assertEqual(env["CANOPY_RUN_ID"], "canopy-run")
 
     @patch("distributed_runtime.subprocess.run")
     def test_workers_and_single_device_do_not_launch_recursively(self, run):

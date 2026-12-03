@@ -217,7 +217,7 @@ def save_figures(output, pairs, metrics, intervals):
         save(comparison, f"heatmap_resolution_comparison_{method}")
 
 
-def save_table_pdf(output, rows):
+def save_table_pdf(output, rows, title="GEDI RH98 prediction accuracy"):
     def number(value):
         return "N/A" if value is None else f"{value:.2f}"
 
@@ -232,7 +232,7 @@ def save_table_pdf(output, rows):
         ])
     fig, ax = plt.subplots(figsize=(7, max(1.85, .4 + .29 * (len(rows) + 1))))
     ax.set_axis_off()
-    ax.set_title("GEDI RH98 prediction accuracy", loc="left", pad=4)
+    ax.set_title(title, loc="left", pad=4)
     table = ax.table(
         cellText=cells,
         colLabels=["Region", "Valid pixels", "GEDI mean ± SD\n(m)",
@@ -264,7 +264,8 @@ def unique_pixels(pairs, groups):
 
 
 @plt.rc_context(REPORT_STYLE)
-def write_report(output, regions, regional_pairs, source_counts, grid_ids, method):
+def write_report(output, regions, regional_pairs, source_counts, grid_ids, method,
+                 title="GEDI RH98 prediction accuracy"):
     """Write matching tables and figures from regional paired pixels."""
     all_pairs = np.concatenate(regional_pairs)
     lengths = [len(pairs) for pairs in regional_pairs]
@@ -300,11 +301,16 @@ def write_report(output, regions, regional_pairs, source_counts, grid_ids, metho
         interval_rows.extend({"region": metrics["region"], **interval} for interval in intervals)
         save_figures(region_output, pairs, metrics, intervals)
     save_csv(output / "height_interval_metrics.csv", interval_rows)
-    save_table_pdf(output, rows)
+    save_table_pdf(output, rows, title)
 
 
-def write_test_report(output, dataset, layouts, records):
-    """Convert sparse test-patch samples to the pairs used by the mosaic report."""
+def patch_origin(sample_id, layout, shape):
+    row, col = patch_position(sample_id, layout)
+    return row * int(layout.get("stride", shape[0])), col * int(layout.get("stride", shape[1]))
+
+
+def write_patch_report(output, dataset, layouts, records, method, **report_options):
+    """Convert sparse paired pixels from patches to the shared report format."""
     grid_groups = {}
     regional_pairs, source_counts, grid_ids = [], [], []
     patches = {zone: {} for zone in dataset.regions}
@@ -326,9 +332,9 @@ def write_test_report(output, dataset, layouts, records):
         for sample_id in sorted(patches[zone], key=int):
             shape, flat_indices, values = patches[zone][sample_id]
             row, col = np.unravel_index(flat_indices, shape)
-            patch_row, patch_col = patch_position(sample_id, layout)
-            row += patch_row * int(layout.get("stride", shape[0]))
-            col += patch_col * int(layout.get("stride", shape[1]))
+            top, left = patch_origin(sample_id, layout, shape)
+            row += top
+            col += left
             inside = (row < layout.get("height", np.inf)) & (col < layout.get("width", np.inf))
             row, col = row[inside], col[inside]
             prediction, reference = values[inside].astype(np.float64).T
@@ -341,15 +347,49 @@ def write_test_report(output, dataset, layouts, records):
         keep, _ = unique_pixels(pairs, np.zeros(len(pairs), dtype=int))
         regional_pairs.append(pairs[keep])
     write_report(output, dataset.regions, regional_pairs, source_counts, grid_ids, {
-        "split": "Samples processed by the training pipeline's test dataloader",
-        "valid_pixels": "Finite reference and prediction inside the Sentinel mangrove mask",
         "prediction": f"Clip normalized predictions to [0, 1], then multiply by {dataset.max_height} m",
-        "reference": "Use GEDI RH98 in metres before the model's target clamp",
-        "range_audit": "Counts use predictions before clipping and reference heights before target clamping",
-        "source_patches": "Test patches evaluated, with DDP sampler padding removed",
+        "reference": "Use GEDI RH98 in metres without target clamping",
         "zone_deduplication": "One pair per grid cell, first contributing patch by numeric ID",
         "pooled_deduplication": "One pair per coincident cell on compatible georeferenced grids, first region in config order",
+        **method,
+    }, **report_options)
+
+
+def write_test_report(output, dataset, layouts, records):
+    write_patch_report(output, dataset, layouts, records, {
+        "split": "Samples processed by the training pipeline's test dataloader",
+        "valid_pixels": "Finite reference and prediction inside the Sentinel mangrove mask",
+        "range_audit": "Counts use predictions before clipping and reference heights before target clamping",
+        "source_patches": "Test patches evaluated, with DDP sampler padding removed",
     })
+
+
+def write_study_area_comparison(output, dataset, layouts, prediction_root):
+    """Compare the merged predictions with every available GEDI pixel in the study areas."""
+    mosaics = {zone: np.load(prediction_root / zone / "map.npy", mmap_mode="r")
+               for zone in dataset.regions}
+    records = {}
+    for i in dataset.file_idx:
+        zone, sample_id = dataset.sample_regions[i], dataset.sample_ids[i]
+        reference = np.load(dataset.gedi_paths[i])
+        shape = reference.shape[-2:]
+        reference = reference.reshape(shape)
+        top, left = patch_origin(sample_id, layouts[zone], shape)
+        predicted = mosaics[zone][top:top + shape[0], left:left + shape[1]]
+        height, width = predicted.shape
+        reference = reference[:height, :width]
+        row, col = np.nonzero(np.isfinite(reference) & np.isfinite(predicted))
+        flat_indices = row * shape[1] + col
+        values = np.column_stack((predicted[row, col], reference[row, col]))
+        records[(zone, sample_id)] = (shape, flat_indices, values)
+
+    write_patch_report(output, dataset, layouts, records, {
+        "purpose": "Descriptive comparison of GEDI RH98 and predictions across entire study areas",
+        "valid_pixels": "Every grid cell with a finite GEDI reference and a finite prediction in the merged canopy map",
+        "prediction": f"Use saved normalized canopy predictions and multiply by {dataset.max_height} m",
+        "range_audit": "Counts use saved, already clipped predictions and stored GEDI measurements",
+        "source_patches": "All study-area tiles, including tiles without GEDI measurements",
+    }, title="Study-area GEDI RH98 and prediction comparison")
 
 
 def main():

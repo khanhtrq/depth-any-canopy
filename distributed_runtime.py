@@ -42,7 +42,7 @@ def worker_count(trainer_config, available_gpus):
     return int(devices)
 
 
-def launch_workers(trainer_config, available_gpus, script, overrides):
+def launch_workers(trainer_config, available_gpus, script, overrides, run_id=None):
     """Return True only in the driver, after all distributed workers succeed."""
     if any(key in os.environ for key in ("LOCAL_RANK", "RANK", "SLURM_PROCID")):
         return False
@@ -51,7 +51,7 @@ def launch_workers(trainer_config, available_gpus, script, overrides):
         return False
     env = os.environ.copy()
     env["CANOPY_DEFER_MAP_MERGE"] = "1"
-    env["CANOPY_RUN_ID"] = uuid.uuid4().hex
+    env["CANOPY_RUN_ID"] = run_id or uuid.uuid4().hex
     env["HYDRA_FULL_ERROR"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
     env.setdefault("MPLBACKEND", "Agg")

@@ -5,6 +5,7 @@ import os
 import pprint
 import random
 import warnings
+from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -68,6 +69,7 @@ class DepthAnythingV2Module(LightningModule):
         super().__init__()
         self.save_hyperparameters()
 
+        self.prediction_root = Path("inference_predictions")
         self.use_huggingface = use_huggingface
 
         if pretrained:
@@ -367,7 +369,7 @@ class DepthAnythingV2Module(LightningModule):
         self.prediction_layouts = resolve_prediction_layouts(dataset, configured)
         if self.trainer.is_global_zero:
             for zone, layout in self.prediction_layouts.items():
-                output_dir = os.path.abspath(os.path.join("inference_predictions", zone))
+                output_dir = (self.prediction_root / zone).resolve()
                 os.makedirs(os.path.join(output_dir, "image"), exist_ok=True)
                 os.makedirs(os.path.join(output_dir, "np_array"), exist_ok=True)
                 print(f"Prediction {zone}: {layout['rows']} x {layout['columns']} grid; "
@@ -379,7 +381,8 @@ class DepthAnythingV2Module(LightningModule):
         if getattr(self, "defer_map_merge", False):
             return
         if self.trainer.is_global_zero:
-            merge_region_predictions(self.trainer.datamodule.predict_dataset, self.prediction_layouts)
+            merge_region_predictions(self.trainer.datamodule.predict_dataset,
+                                     self.prediction_layouts, self.prediction_root)
         self.trainer.strategy.barrier()
 
     def predict_step(self, batch, batch_idx, dataloader_idx=None):
@@ -407,7 +410,7 @@ class DepthAnythingV2Module(LightningModule):
             )
             zone = batch["zone"][i]
             sample_id = batch["sample_id"][i]
-            save_dir = os.path.join("inference_predictions", zone)
+            save_dir = self.prediction_root / zone
             os.makedirs(os.path.join(save_dir, "image"), exist_ok=True)
             os.makedirs(os.path.join(save_dir, "np_array"), exist_ok=True)
             fig.savefig(os.path.join(save_dir, "image", f"{sample_id}.png"))
@@ -420,7 +423,7 @@ class DepthAnythingV2Module(LightningModule):
             )
             if self.logger is not None:
                 self.logger.experiment.log_figure(
-                    figure=fig, figure_name=f"predict/{zone}/{sample_id}"
+                    figure=fig, figure_name=f"predict/{self.prediction_root.name}/{zone}/{sample_id}"
                 )
             plt.close(fig)
 
